@@ -12,3 +12,6 @@
 /retina-color-*.json
 /retina-link*.json
 /retina-hdr-modes*.txt
+
+# Native app build
+/build/

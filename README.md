@@ -1,47 +1,63 @@
 # Retina
 
-Retina is a set of macOS command-line tools for inspecting external display modes and restoring 144 Hz HDR on a compatible 4K monitor while preserving the current HiDPI desktop resolution.
-
-On an M1 Max running macOS 27.2 with an LG UltraGear+, Retina verified a 3840 × 2160 signal at 144.05 Hz with 12-bit, full-range RGB HDR10. The desktop stayed at 3360 × 1890 HiDPI with a 6720 × 3780 backing surface. macOS Displays may still show the nominal 60 Hz desktop mode. Use Retina’s status command to read the physical refresh rate.
+Retina is a macOS console app for saving and restoring an external display profile. Choose a monitor, physical signal resolution, desktop resolution and scaling, fixed or adaptive refresh, SDR or HDR10, and an available color format and depth. Retina saves those choices in a local JSON file and can reapply them after a wake or reconnect.
 
 ## Requirements
 
-- macOS 27 and Xcode Command Line Tools for `clang`, `swift`, and `swiftc`.
-- An active, unmirrored external 4K monitor that advertises a 144 Hz, 12-bit HDR10 mode.
+- macOS 27 and Xcode Command Line Tools.
+- An active, unmirrored external monitor with a unique serial number. Retina uses the serial number with the vendor and model to find the same monitor after a reconnect.
 
-The refresh helper uses private macOS display APIs. The tested setup runs in the logged-in user session without `sudo` or SIP changes.
+Retina runs in the logged-in user session without `sudo`. It uses private macOS APIs to read and set the physical output mode.
 
-## Build and try
+## Native app
 
-From the repository root, build the display helper and find the monitor’s current display ID.
+```sh
+./build-retina-app
+open build/Retina.app
+```
+
+Choose a monitor and adjust **Physical signal** and **Desktop** side by side. **Preview** switches to the selected mode and starts a countdown. Choose **Keep** to use it or **Restore** to go back immediately. If the countdown expires, the display helper restores the previous mode.
+
+**Open Profile** and **Save Profile** use the same JSON format as the console commands. Profiles saved by the app refer to the helper bundled inside `Retina.app`. If you move the app, open the profile and save it again to update that path. Use the console watcher for automatic restoration after wake or reconnect.
+
+## Build the console tools
+
+Build both executables from the repository root.
 
 ```sh
 xcrun clang -Wall -Wextra -fobjc-arc -fmodules \
   -framework Foundation -framework QuartzCore -framework CoreGraphics \
   retina-ca-refresh.m -o retina-ca-refresh
-xcrun swift retina-modes.swift list
+xcrun swiftc retina-watch.swift -o retina-watch
 ```
 
-Replace `2` below with the ID from the listing. Display IDs can change after reconnecting.
+## Configure a display
 
 ```sh
-display_id=2
-./retina-ca-refresh status "$display_id"
-./retina-ca-refresh list "$display_id"
-./retina-ca-refresh try-hdr144 "$display_id"
+./retina-auto configure
+./retina-auto try
+./retina-auto apply
 ```
 
-`status` and `list` are read-only. `try-hdr144` starts a temporary trial and restores the previous mode after about 15 seconds. If the trial works, run `./retina-ca-refresh set-hdr144 "$display_id"` to keep the mode active until the next display mode change.
+`configure` reads the connected monitors and their modes. Choose the physical signal sent over the cable, such as 3840 × 2160 or 1920 × 1080. Choosing a different signal size defaults to the matching desktop mode when one is available. You can also choose desktop scaling or type a desktop size such as `2560x1440` if macOS advertises it.
+
+The refresh and color menus depend on the modes advertised for that signal. If the monitor exposes variable refresh rate (VRR), Retina offers it alongside fixed refresh. In VRR mode the listed refresh rate describes the advertised mode and the actual rate can vary. Options for panel image placement, aspect scaling, and hardware Dual Mode depend on what the monitor exposes in its own menu. Changes there can affect which modes Retina sees.
+
+Setup writes `retina-watch.json` only after confirmation and leaves the display settings unchanged. `try` previews the saved profile and restores the previous display mode after about 15 seconds. This lets you check how the image fills the panel when the desktop and signal differ. `apply` uses the saved profile once. Retina attempts to restore the previous mode if macOS rejects the switch. Pass a path after any of these commands to work with a separate profile, such as `./retina-auto configure "$HOME/retina-office.json"`.
 
 ## Restore automatically
 
-The watcher checks the configured monitor at startup and after wake or reconnect. It only restores the mode on a 4K HiDPI display with HDR already enabled. It identifies the monitor by vendor, model, and serial number each time.
+```sh
+./retina-auto watch
+```
 
-Build the watcher with `xcrun swiftc retina-watch.swift -o retina-watch`. Create a local `retina-watch.json` with numeric `vendor`, `model`, and `serial` fields and a `helper` string containing the absolute path to the compiled `retina-ca-refresh`. Run `./retina-auto apply` to check and restore the mode once.
+The watcher applies the profile when it starts and rechecks it on wake, reconnect, or session activation. Restart the watcher after editing the profile so it reloads the file. `watch` accepts the same optional JSON path as `apply`.
 
-For restoration at login, a per-user LaunchAgent runs `retina-watch` with the configuration path. The LaunchAgent plist is local to the Mac. See the [automation notes](retina-automation.md) for the service, controls, and log location.
+For automatic start at login, a per-user LaunchAgent can run `retina-watch` with the configuration path. The [automation notes](retina-automation.md) describe the original LaunchAgent setup and its controls. Older configurations with the monitor identity and helper path still use the original 144 Hz HDR restoration behavior.
 
 ## Project notes
 
-- [HDR test results](retina-hdr-tests.md) cover mode trials, rollback, and physical signal verification.
+On an M1 Max running macOS 27.2 with an LG UltraGear+, Retina verified a 3840 × 2160 signal at 144.05 Hz with 12-bit, full-range RGB HDR10 while keeping a 3360 × 1890 HiDPI desktop. macOS Displays may show the nominal 60 Hz desktop mode. To inspect the physical rate, get the display ID with `xcrun swift retina-modes.swift list` and run `./retina-ca-refresh status DISPLAY_ID`.
+
+- [HDR test results](retina-hdr-tests.md) cover mode trials, rollback, and signal verification.
 - [Display API research](retina-lower-api-research.md) covers the lower-level diagnostics and experiments.

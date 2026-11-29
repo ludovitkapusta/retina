@@ -1,14 +1,28 @@
 #!/bin/zsh
-# Control the per-user LG refresh restoration agent. No sudo.
+# Configure and apply a display profile or control the per-user restoration agent.
 set -eu
 retina_dir="${0:A:h}"
 retina_uid=$(/usr/bin/id -u)
 retina_label=sk.ludovit.retina-refresh
 retina_service="gui/${retina_uid}/${retina_label}"
 retina_plist="${HOME}/Library/LaunchAgents/${retina_label}.plist"
+retina_config="${2:-$retina_dir/retina-watch.json}"
+usage() {
+  echo 'Usage: retina-auto configure|try|apply|watch [CONFIG.json] | on|off|status'
+}
 case "${1:-status}" in
-  apply)
-    exec "$retina_dir/retina-watch" "$retina_dir/retina-watch.json" --once
+  configure|try|apply|watch)
+    if (( $# > 2 )); then usage >&2; exit 1; fi
+    if [[ ! -x "$retina_dir/retina-watch" ]]; then
+      echo 'Build retina-watch first. See README.md.' >&2
+      exit 1
+    fi
+    case "$1" in
+      configure) exec "$retina_dir/retina-watch" "$retina_config" --configure "$retina_dir/retina-ca-refresh" ;;
+      try) exec "$retina_dir/retina-watch" "$retina_config" --try ;;
+      apply) exec "$retina_dir/retina-watch" "$retina_config" --once ;;
+      watch) exec "$retina_dir/retina-watch" "$retina_config" ;;
+    esac
     ;;
   on)
     /bin/launchctl enable "$retina_service"
@@ -27,5 +41,6 @@ case "${1:-status}" in
   status)
     /bin/launchctl print "$retina_service"
     ;;
-  *) echo 'Usage: retina-auto apply|on|off|status' >&2; exit 1 ;;
+  help|--help|-h) usage ;;
+  *) usage >&2; exit 1 ;;
 esac
