@@ -1,0 +1,14 @@
+.DS_Store
+
+# Local builds
+/retina-ca-refresh
+/retina-link
+/retina-modes
+/retina-refresh
+/retina-watch
+
+# Machine-specific configuration and diagnostic captures
+/retina-watch.json
+/retina-color-*.json
+/retina-link*.json
+/retina-hdr-modes*.txt

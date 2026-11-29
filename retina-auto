@@ -1,0 +1,31 @@
+#!/bin/zsh
+# Control the per-user LG refresh restoration agent. No sudo.
+set -eu
+retina_dir="${0:A:h}"
+retina_uid=$(/usr/bin/id -u)
+retina_label=sk.ludovit.retina-refresh
+retina_service="gui/${retina_uid}/${retina_label}"
+retina_plist="${HOME}/Library/LaunchAgents/${retina_label}.plist"
+case "${1:-status}" in
+  apply)
+    exec "$retina_dir/retina-watch" "$retina_dir/retina-watch.json" --once
+    ;;
+  on)
+    /bin/launchctl enable "$retina_service"
+    if ! /bin/launchctl print "$retina_service" >/dev/null 2>&1; then
+      /bin/launchctl bootstrap "gui/${retina_uid}" "$retina_plist"
+    fi
+    echo 'Automatic LG refresh restoration is enabled.'
+    ;;
+  off)
+    /bin/launchctl disable "$retina_service"
+    if /bin/launchctl print "$retina_service" >/dev/null 2>&1; then
+      /bin/launchctl bootout "$retina_service"
+    fi
+    echo 'Automatic restoration is disabled. Current display settings were preserved.'
+    ;;
+  status)
+    /bin/launchctl print "$retina_service"
+    ;;
+  *) echo 'Usage: retina-auto apply|on|off|status' >&2; exit 1 ;;
+esac
