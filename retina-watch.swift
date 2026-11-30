@@ -5,7 +5,7 @@ import CoreGraphics
 import Foundation
 import Darwin
 
-struct Config: Codable {
+struct Config: Codable, Sendable {
     let vendor: UInt32
     let model: UInt32
     let serial: UInt32
@@ -66,7 +66,7 @@ struct OutputMode: Codable, Hashable {
     }
 }
 
-struct ProfileMode: Codable {
+struct ProfileMode: Codable, Equatable, Sendable {
     let desktop: DesktopMode
     let output: OutputMode
 

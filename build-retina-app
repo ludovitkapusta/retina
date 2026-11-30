@@ -17,7 +17,9 @@ xcrun clang -Wall -Wextra -fobjc-arc -fmodules \
 cp "$project_dir/retina-watch.swift" "$stage/main.swift"
 xcrun swiftc -D RETINA_GUI \
   -target "$(uname -m)-apple-macosx27.0" \
-  "$stage/main.swift" "$project_dir/RetinaApp.swift" -o "$bin_dir/Retina"
+  "$stage/main.swift" "$project_dir/RetinaApp.swift" "$project_dir/RetinaAutoRestore.swift" -o "$bin_dir/Retina"
+xcrun swiftc -target "$(uname -m)-apple-macosx27.0" \
+  "$project_dir/retina-watch.swift" -o "$bin_dir/retina-watch"
 
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

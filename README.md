@@ -18,7 +18,15 @@ open build/Retina.app
 
 Choose a monitor and adjust **Physical signal** and **Desktop** side by side. **Preview** switches to the selected mode and starts a countdown. Choose **Keep** to use it or **Restore** to go back immediately. If the countdown expires, the display helper restores the previous mode.
 
-**Open Profile** and **Save Profile** use the same JSON format as the console commands. Profiles saved by the app refer to the helper bundled inside `Retina.app`. If you move the app, open the profile and save it again to update that path. Use the console watcher for automatic restoration after wake or reconnect.
+**Refresh Displays** rescans connected displays and loads the selected display's active settings into a fresh draft.
+
+**Open Profile** and **Save Profile** use the same JSON format as the console commands. Profiles saved by the app refer to the helper bundled inside `Retina.app`. If you move the app, open the profile and save it again to update that path.
+
+### Restore on reconnect
+
+Choose the settings you want to restore and turn on **Restore on reconnect**. Retina saves a copy of the selected settings and starts a background watcher for that monitor. The watcher applies the profile when it starts and after a reconnect, wake, or login, even with the app closed.
+
+To change the profile the watcher uses, select new settings or open a saved profile and click **Use This Profile**. Switch **Restore on reconnect** off to stop the watcher. If you move `Retina.app`, turn the switch off and on from its new location so the watcher uses the correct path.
 
 ## Build the console tools
 
@@ -45,7 +53,7 @@ The refresh and color menus depend on the modes advertised for that signal. If t
 
 Setup writes `retina-watch.json` only after confirmation and leaves the display settings unchanged. `try` previews the saved profile and restores the previous display mode after about 15 seconds. This lets you check how the image fills the panel when the desktop and signal differ. `apply` uses the saved profile once. Retina attempts to restore the previous mode if macOS rejects the switch. Pass a path after any of these commands to work with a separate profile, such as `./retina-auto configure "$HOME/retina-office.json"`.
 
-## Restore automatically
+## Restore from the console
 
 ```sh
 ./retina-auto watch

@@ -29,8 +29,12 @@ final class RetinaModel: ObservableObject {
     @Published private(set) var decisionPending = false
     @Published private(set) var notice: String?
     @Published private(set) var failed = false
+    @Published private(set) var autoRestore: AutoRestoreStatus?
+    @Published private(set) var changingAutoRestore = false
 
     private let helper = Bundle.main.url(forAuxiliaryExecutable: "retina-ca-refresh")?.path
+    private let watcher = Bundle.main.url(forAuxiliaryExecutable: "retina-watch")?.path
+    private let restoreAgent = AutoRestoreAgent()
     private var loadID = UUID()
     private var previewDirectory: URL?
     private var previewTimer: Timer?
@@ -38,7 +42,12 @@ final class RetinaModel: ObservableObject {
 
     private var display: SetupDisplay? { displays.first { $0.id == displayID } }
 
-    func refresh() {
+    func refreshDisplays() {
+        refresh(detectCurrent: true)
+        Task { await readAutoRestoreStatus() }
+    }
+
+    func refresh(detectCurrent: Bool = false) {
         guard !previewing else { return }
         guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27 else {
             show("Retina's display helper requires macOS 27.", failed: true)
@@ -47,9 +56,10 @@ final class RetinaModel: ObservableObject {
         do {
             displays = try availableDisplays()
             if let selection = display ?? displays.first {
-                let sameDisplay = selection.id == displayID
-                load(selection, preferred: sameDisplay ? draft : nil,
-                     savedAt: sameDisplay ? profileURL : nil)
+                let keepDraft = !detectCurrent && selection.id == displayID
+                if detectCurrent { show(nil) }
+                load(selection, preferred: keepDraft ? draft : nil,
+                     savedAt: keepDraft ? profileURL : nil, reportDetection: detectCurrent)
             } else {
                 loadID = UUID()
                 loading = false
@@ -69,7 +79,8 @@ final class RetinaModel: ObservableObject {
         load(selected)
     }
 
-    private func load(_ display: SetupDisplay, preferred: ProfileMode? = nil, savedAt: URL? = nil) {
+    private func load(_ display: SetupDisplay, preferred: ProfileMode? = nil, savedAt: URL? = nil,
+                      reportDetection: Bool = false) {
         guard let helper else { show("The display helper is missing from Retina.app.", failed: true); return }
         let request = UUID()
         loadID = request
@@ -94,13 +105,21 @@ final class RetinaModel: ObservableObject {
                     draft = ProfileMode(desktop: preferred.desktop, output: output)
                     return
                 }
-                if let output = modes.outputs.first(where: { outputMatches($0, modes.currentOutput) }) ?? modes.outputs.first {
-                    draft = ProfileMode(desktop: modes.currentDesktop, output: output)
-                    if preferred != nil {
-                        show("Some settings in the profile are no longer advertised. Choose a mode to continue.", failed: true)
-                    }
-                } else {
+                let current = modes.outputs.first(where: { outputMatches($0, modes.currentOutput) })
+                guard let output = current ?? modes.outputs.first else {
                     show("This display has no supported output modes.", failed: true)
+                    return
+                }
+                draft = ProfileMode(desktop: modes.currentDesktop, output: output)
+                if preferred != nil {
+                    show("Some settings in the profile are no longer advertised. Choose a mode to continue.", failed: true)
+                } else if reportDetection {
+                    if current != nil {
+                        show("Current display settings detected.")
+                    } else {
+                        show("The active output cannot be saved as a profile. A supported output is selected for editing.",
+                             failed: true)
+                    }
                 }
             } catch {
                 if loadID == request { show(error.localizedDescription, failed: true) }
@@ -150,6 +169,52 @@ final class RetinaModel: ObservableObject {
     private func configForDraft() -> Config? {
         guard let display, let draft, let helper else { return nil }
         return Config(vendor: display.vendor, model: display.model, serial: display.serial, helper: helper, mode: draft)
+    }
+
+    var draftIsRestoreProfile: Bool {
+        guard autoRestore?.managed == true, let selected = configForDraft(),
+              let saved = autoRestore?.profile else { return false }
+        return selected.identity == saved.identity && selected.mode == saved.mode
+    }
+
+    func readAutoRestoreStatus() async {
+        guard !changingAutoRestore else { return }
+        let agent = restoreAgent
+        do {
+            let status = try await Task.detached { try agent.status() }.value
+            if !changingAutoRestore { autoRestore = status }
+        } catch { show("Could not read Auto-Restore status. \(error.localizedDescription)", failed: true) }
+    }
+
+    func setAutoRestore(enabled: Bool) {
+        guard !changingAutoRestore, !previewing else { return }
+        let command: @Sendable () throws -> Void
+        let agent = restoreAgent
+        if enabled {
+            guard let config = configForDraft(), let watcher else {
+                show("Choose a display mode before enabling Auto-Restore.", failed: true)
+                return
+            }
+            command = { try agent.enable(profile: config, watcher: watcher) }
+        } else {
+            command = { try agent.disable() }
+        }
+        changingAutoRestore = true
+        Task {
+            let failure = await Task.detached { () -> String? in
+                do {
+                    try command()
+                    return nil
+                } catch { return error.localizedDescription }
+            }.value
+            autoRestore = try? await Task.detached { try agent.status() }.value
+            changingAutoRestore = false
+            if let failure {
+                show("Could not update Auto-Restore. \(failure)", failed: true)
+            } else {
+                show(enabled ? "Auto-Restore enabled for this profile." : "Auto-Restore disabled.")
+            }
+        }
     }
 
     func chooseDesktop(_ desktop: DesktopMode) {
@@ -281,18 +346,17 @@ struct RetinaWindow: View {
                 if model.loading { ProgressView("Reading display modes…") }
                 else {
                     ContentUnavailableView("No display mode selected", systemImage: "display",
-                                           description: Text("Connect an external monitor and refresh the display list."))
+                                           description: Text("Connect an external monitor and select Refresh Displays."))
                 }
                 Spacer()
             }
+            Divider()
+            autoRestoreControls.padding(.horizontal, 20).padding(.vertical, 12)
             Divider()
             footer.padding(20)
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button("Refresh", systemImage: "arrow.clockwise", action: model.refresh)
-                    .help("Refresh the connected displays and their modes")
-                    .disabled(model.previewing)
                 Button("Open Profile", systemImage: "folder", action: model.openProfile)
                     .keyboardShortcut("o")
                     .disabled(model.previewing)
@@ -301,7 +365,10 @@ struct RetinaWindow: View {
                     .disabled(model.draft == nil || model.previewing)
             }
         }
-        .task { model.refresh() }
+        .task {
+            model.refresh()
+            await model.readAutoRestoreStatus()
+        }
         .onDisappear { model.finishPreview(keep: false) }
     }
 
@@ -331,7 +398,46 @@ struct RetinaWindow: View {
             if let name = model.profileName {
                 Label(name, systemImage: "doc").font(.callout).foregroundStyle(.secondary)
             }
+            Button("Refresh Displays", systemImage: "arrow.clockwise", action: model.refreshDisplays)
+                .buttonStyle(.bordered)
+                .disabled(model.loading || model.previewing)
+                .help("Find connected displays and load the selected display’s active settings")
         }
+    }
+
+    private var autoRestoreControls: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Restore on reconnect", systemImage: "arrow.trianglehead.clockwise")
+                    .font(.callout.weight(.semibold))
+                if let mode = model.autoRestore?.profile?.mode, model.autoRestore?.running == true {
+                    Text("Restoring \(mode.output.description)")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if model.autoRestore?.running == true {
+                    Text("Using the existing Retina watcher.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Reapply this profile when the display reconnects or wakes.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if model.changingAutoRestore {
+                ProgressView().controlSize(.small)
+            }
+            if model.autoRestore?.running == true && !model.draftIsRestoreProfile && model.draft != nil {
+                Button("Use This Profile") { model.setAutoRestore(enabled: true) }
+                    .help("Replace the settings the watcher reapplies")
+            }
+            Toggle("Restore on reconnect", isOn: Binding(
+                get: { model.autoRestore?.running == true },
+                set: { model.setAutoRestore(enabled: $0) }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .disabled(model.autoRestore?.running != true && model.draft == nil)
+        }
+        .disabled(model.changingAutoRestore || model.previewing || model.autoRestore == nil)
     }
 
     private func signalPanel(catalog: ModeCatalog, output: OutputMode) -> some View {
